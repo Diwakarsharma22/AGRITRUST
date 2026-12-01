@@ -89,6 +89,8 @@ class AgriTrustPipeline:
         context = state.get("extracted_entities", {})
         attempt = state.get("retrieval_attempt", 0)
         selected_agents = state.get("selected_agents", ["CropAdvisoryAgent"])
+        crop = context.get("crop")
+        region = context.get("region")
 
         # Loop counter
         current_attempt = attempt + 1
@@ -103,7 +105,39 @@ class AgriTrustPipeline:
         primary_agent = selected_agents[0] if selected_agents else "CropAdvisoryAgent"
         target_query = agent_queries.get(primary_agent, query)
 
-        chunks = self.retriever.retrieve_hybrid(target_query, top_k=k)
+        chunks = self.retriever.retrieve_hybrid(
+            target_query,
+            top_k=k,
+            crop=crop,
+            region=region,
+        )
+        live_weather = state.get("live_weather")
+        if live_weather:
+            weather_lines = [
+                f"Seven-day forecast for {live_weather.get('location', 'selected location')} "
+                f"from {live_weather.get('provider', 'weather API')}:"
+            ]
+            units = live_weather.get("units", {})
+            for day in live_weather.get("daily", []):
+                weather_lines.append(
+                    f"{day.get('date')}: high {day.get('temperature_max')} {units.get('temperature', '°C')}, "
+                    f"low {day.get('temperature_min')} {units.get('temperature', '°C')}, "
+                    f"maximum precipitation probability "
+                    f"{day.get('precipitation_probability_max')} "
+                    f"{units.get('precipitation_probability', '%')}, "
+                    f"precipitation {day.get('precipitation_sum')} {units.get('precipitation', 'mm')}."
+                )
+            chunks.append({
+                "chunk_id": "open_meteo_forecast",
+                "doc_id": "open_meteo",
+                "source_url": live_weather.get("source_url", "https://open-meteo.com/en/docs"),
+                "crop": crop or "general",
+                "title": f"Live weather forecast — {live_weather.get('location', 'selected location')}",
+                "topic": "weather_context",
+                "text": " ".join(weather_lines),
+                "score": 0.75,
+                "rank": len(chunks) + 1,
+            })
 
         return {
             "retrieval_attempt": current_attempt,
@@ -244,11 +278,17 @@ class AgriTrustPipeline:
 
         return workflow.compile()
 
-    def advise(self, query: str, user_context: Optional[Dict[str, Any]] = None) -> AgriTrustState:
+    def advise(
+        self,
+        query: str,
+        user_context: Optional[Dict[str, Any]] = None,
+        live_weather: Optional[Dict[str, Any]] = None,
+    ) -> AgriTrustState:
         """Run end-to-end advisory on a query."""
         initial_state: AgriTrustState = {
             "query": query,
             "user_context": user_context or {},
+            "live_weather": live_weather,
             "retrieval_attempt": 0,
             "max_retrieval_retries": self.controller.max_retries,
         }

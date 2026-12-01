@@ -49,7 +49,7 @@ def query_understanding_node(state: AgriTrustState, llm_client: Optional[LLMClie
     # Merge context with extracted entities
     entities = dict(result.extracted_entities)
     for k, v in user_context.items():
-        if v and not entities.get(k):
+        if v:
             entities[k] = v
 
     return {

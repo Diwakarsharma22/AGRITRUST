@@ -8,6 +8,7 @@ import pandas as pd
 import json
 import time
 import base64
+import re
 from pathlib import Path
 
 # Streamlit Page Config
@@ -346,16 +347,23 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Sidebar with Controls & Logo
+# Sidebar with free-text agronomic inputs
 with st.sidebar:
     if logo_path.exists():
         st.image(str(logo_path), use_container_width=True)
         st.markdown("<hr style='margin: 12px 0 16px 0; border: none; border-bottom: 1px solid #d1fae5;'>", unsafe_allow_html=True)
     st.markdown("### 🚜 Agronomic Context")
-    crop_input = st.selectbox("Target Crop", ["", "Wheat", "Rice", "Soybean", "Cotton", "Maize", "Tomato", "Potato", "Sugarcane"])
-    region_input = st.text_input("Agro-Climatic Zone / Region", placeholder="e.g. Northern Plains, Punjab")
-    season_input = st.selectbox("Season", ["", "Kharif", "Rabi", "Zaid / Summer"])
-    growth_stage = st.selectbox("Crop Growth Stage", ["", "Sowing / Seedling", "Tillering / Vegetative", "Flowering / Tasseling", "Grain Filling", "Maturity"])
+    crop_input = st.text_input("Crop (Required)", placeholder="e.g. wheat, rice, tomato")
+    district_input = st.text_input("District / City (Required)", placeholder="e.g. Ludhiana")
+    state_input = st.text_input("State (Required)", placeholder="e.g. Punjab")
+    season_input = st.text_input("Season (Optional)", placeholder="e.g. Rabi, Kharif, summer")
+    growth_stage = st.text_input("Current Crop Stage (Optional)", placeholder="e.g. sowing, flowering")
+    soil_input = st.text_input("Soil / irrigation details (Optional)", placeholder="e.g. loamy soil, irrigated")
+    region_input = ", ".join(part.strip() for part in (district_input, state_input) if part.strip())
+    st.caption("Use a city or district plus state for the free live-weather lookup.")
+    st.caption("Crop practices are grounded in the local evidence corpus; unsupported crops may be declined.")
+    st.caption("Live weather is a short-range forecast, not an official IMD warning.")
+    st.caption("Open-Meteo's free API is for non-commercial use; check its terms before commercial deployment.")
 
     st.markdown("---")
     st.markdown("### 🔬 Diagnostic Toggles")
@@ -397,7 +405,7 @@ if selected_prompt:
 query = st.text_area(
     "**Enter Agricultural Query:**",
     value=st.session_state.query_input_text,
-    placeholder="Ask anything about crop management, diseases, weather impacts, or soil fertility...",
+    placeholder="e.g. When should I sow wheat, and which seedbed and irrigation practices should I follow?",
     height=95
 )
 
@@ -405,35 +413,66 @@ run_col1, run_col2 = st.columns([1, 4])
 with run_col1:
     execute_button = st.button("🚀 Analyze & Advise", type="primary", use_container_width=True)
 
-# Pipeline Execution with 3-Second Reasoning Halt
-if execute_button and query.strip():
-    with st.status("🌾 AgriTrust Autonomous Multi-Agent Deliberation in progress...", expanded=True) as status_box:
-        st.write("🔍 **Phase 1/4**: Query understanding & dispatching to Crop, Disease, Weather & Soil agents...")
-        time.sleep(0.8)
-        st.write("📚 **Phase 2/4**: Performing hybrid retrieval (Dense Chroma vector DB + BM25 lexical RRF search)...")
-        time.sleep(0.8)
-        st.write("🛡️ **Phase 3/4**: Trust Layer A — Executing NLI claim verification & pruning unsupported assertions...")
-        time.sleep(0.8)
-        st.write("🤝 **Phase 4/4**: Trust Layer B — Aligning inter-agent consensus & computing calibrated confidence...")
-        time.sleep(0.6)
-        status_box.update(label="✅ Advisory synthesis & trust verification complete!", state="complete", expanded=False)
+# Pipeline Execution
+if execute_button or st.session_state.get("advisory_result") is not None:
+    if execute_button and not query.strip():
+        st.warning("Enter an agricultural query before running the advisory.")
+        st.stop()
+    if execute_button and not crop_input:
+        st.warning("Enter a crop before running the advisory.")
+        st.stop()
+    if execute_button and (not district_input.strip() or not state_input.strip()):
+        st.warning("Enter both a district/city and state to scope the advice and live weather lookup.")
+        st.stop()
 
     try:
-        from agritrust.graph import AgriTrustPipeline
-        pipeline = AgriTrustPipeline()
+        cached_result = None if execute_button else st.session_state.get("advisory_result")
+        if cached_result is not None:
+            res = cached_result["result"]
+            query = cached_result["query"]
+            crop_input = cached_result["crop"]
+            user_context = cached_result["user_context"]
+            weather_data = cached_result["weather_data"]
+        else:
+            weather_data = None
+            try:
+                from agritrust.weather_api import WeatherLookupError, fetch_india_forecast
 
-        user_context = {}
-        if crop_input:
-            user_context["crop"] = crop_input.lower()
-        if region_input:
-            user_context["region"] = region_input
-        if season_input:
-            user_context["season"] = season_input.lower()
-        if growth_stage:
-            user_context["growth_stage"] = growth_stage.lower()
+                with st.spinner("Fetching the free seven-day local weather forecast..."):
+                    try:
+                        weather_data = fetch_india_forecast(region_input)
+                    except WeatherLookupError as exc:
+                        st.warning(f"Live weather is unavailable: {exc} Crop advice will continue using the evidence corpus.")
+            except ImportError as exc:
+                st.error(f"Weather integration is unavailable: {exc}")
 
-        with st.spinner("🤖 Finalizing verified advisory..."):
-            res = pipeline.advise(query, user_context=user_context)
+            from agritrust.graph import AgriTrustPipeline
+            pipeline = AgriTrustPipeline()
+
+            user_context = {}
+            if crop_input:
+                user_context["crop"] = crop_input.strip().lower()
+            if region_input:
+                user_context["region"] = region_input
+            if season_input:
+                user_context["season"] = season_input.strip().lower()
+            if growth_stage:
+                user_context["growth_stage"] = growth_stage.strip().lower()
+            if soil_input:
+                user_context["soil"] = soil_input.strip()
+
+        with st.status("🌾 Retrieving crop-scoped evidence and verifying the advisory...", expanded=True) as status_box:
+            st.write("Using your crop, location, season, stage, and soil context.")
+            if cached_result is None:
+                res = pipeline.advise(query, user_context=user_context, live_weather=weather_data)
+                st.session_state["advisory_result"] = {
+                    "result": res,
+                    "query": query,
+                    "crop": crop_input,
+                    "user_context": user_context,
+                    "weather_data": weather_data,
+                }
+            status_box.update(label="✅ Advisory synthesis and trust verification complete.", state="complete", expanded=False)
 
             decision = res.get("decision", "ABSTAIN")
             conf = res.get("overall_confidence", 0.0)
@@ -512,6 +551,21 @@ if execute_button and query.strip():
 
             st.markdown("<br>", unsafe_allow_html=True)
 
+            if weather_data:
+                st.markdown("### 🌦️ Live 7-Day Weather Context")
+                st.caption(
+                    f"{weather_data['location']} · {weather_data['attribution']} · "
+                    "Use local IMD alerts and field conditions for final decisions."
+                )
+                weather_table = pd.DataFrame(weather_data["daily"]).rename(columns={
+                    "date": "Date",
+                    "temperature_max": "High (°C)",
+                    "temperature_min": "Low (°C)",
+                    "precipitation_probability_max": "Rain chance (%)",
+                    "precipitation_sum": "Rain (mm)",
+                })
+                st.dataframe(weather_table, use_container_width=True, hide_index=True)
+
             # Synthesized Advisory Output Box
             st.markdown("### 📋 Calibrated Advisory Recommendation")
             with st.container(border=True):
@@ -519,15 +573,22 @@ if execute_button and query.strip():
 
             # Export and Print Controls
             from agritrust.pdf_report import generate_advisory_pdf
-            pdf_bytes = generate_advisory_pdf(query, res, user_context=user_context)
+            pdf_bytes = generate_advisory_pdf(
+                query,
+                res,
+                user_context=user_context,
+                live_weather=weather_data,
+            )
 
             col_pdf, col_prt, _ = st.columns([2.5, 2.5, 5])
             with col_pdf:
+                st.caption("Download this JSON-backed advisory with its verified claims and evidence.")
                 st.download_button(
-                    label="📥 Download Advisory Report (PDF)",
+                    label="⬇️ Download This Advice as PDF",
                     data=pdf_bytes,
-                    file_name=f"agritrust_advisory_report_{int(time.time())}.pdf",
+                    file_name=f"agritrust_{re.sub(r'[^a-z0-9]+', '_', crop_input.lower()).strip('_')}_advisory_{int(time.time())}.pdf",
                     mime="application/pdf",
+                    type="primary",
                     use_container_width=True
                 )
             with col_prt:

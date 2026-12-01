@@ -49,6 +49,7 @@ class AgriTrustState(TypedDict, total=False):
     # Input & context
     query: str
     user_context: Dict[str, Any]
+    live_weather: Optional[Dict[str, Any]]
 
     # Query Understanding
     intent: str  # 'crop_advice' | 'disease' | 'weather_context' | 'soil_fertilizer' | 'general'

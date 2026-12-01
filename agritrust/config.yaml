@@ -24,8 +24,8 @@ nli_verifier:
   model_name: cross-encoder/nli-deberta-v3-small
   cache_dir: .cache/nli
   entailment_idx: 1
-  neutral_idx: 0
-  contradiction_idx: 2
+  neutral_idx: 2
+  contradiction_idx: 0
 
 retrieval:
   top_k: 5

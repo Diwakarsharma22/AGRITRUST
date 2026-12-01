@@ -5,6 +5,7 @@ Evaluates pairwise agreement and flags conflicts across specialized agent claims
 from typing import Dict, List, Any, Tuple
 import logging
 import itertools
+import re
 import numpy as np
 
 logger = logging.getLogger("agritrust.trust.agreement")
@@ -26,9 +27,9 @@ class AgreementAnalyzer:
         sim = min(1.0, 0.45 + 0.55 * overlap)
 
         # Detect contradictory directives
-        negations = ["not", "never", "avoid", "harmful", "toxic", "prohibited", "suppress", "reduce"]
-        neg_a = any(n in claim_a.lower() for n in negations)
-        neg_b = any(n in claim_b.lower() for n in negations)
+        negation_pattern = r"\b(?:not|never|avoid|without|prohibited|cannot|no)\b"
+        neg_a = re.search(negation_pattern, claim_a.lower()) is not None
+        neg_b = re.search(negation_pattern, claim_b.lower()) is not None
 
         contradiction = 0.0
         if neg_a != neg_b and overlap > 0.25:

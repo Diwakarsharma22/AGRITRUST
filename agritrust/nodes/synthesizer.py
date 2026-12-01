@@ -26,6 +26,30 @@ def synthesizer_node(state: AgriTrustState, llm_client: Optional[LLMClient] = No
             "candidate_citations": [],
         }
 
+    if llm.provider == "mock":
+        claims = list(dict.fromkeys(
+            claim
+            for output in agent_outputs.values()
+            for claim in output.get("key_claims", [])
+            if claim
+        ))
+        citations = sorted({
+            chunk_id
+            for output in agent_outputs.values()
+            for chunk_id in output.get("cited_chunk_ids", [])
+            if chunk_id
+        })
+        recommendation = " ".join(
+            output.get("recommendation", "").strip()
+            for output in agent_outputs.values()
+            if output.get("recommendation", "").strip()
+        )
+        return {
+            "candidate_recommendation": recommendation or "No evidence-grounded recommendation was found.",
+            "candidate_claims": claims,
+            "candidate_citations": citations,
+        }
+
     # Format agent outputs
     agent_texts = []
     all_citations = set()

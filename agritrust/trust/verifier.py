@@ -4,6 +4,7 @@ Computes entailment and contradiction scores for candidate claims against retrie
 
 from typing import List, Dict, Any, Tuple, Optional
 import logging
+import re
 from pathlib import Path
 import numpy as np
 
@@ -26,6 +27,7 @@ class EvidenceVerifier:
         self.contradiction_threshold = contradiction_threshold
 
         self.model = None
+        self.nli_label_indices = None
         self._load_model()
 
     def _load_model(self) -> None:
@@ -37,9 +39,34 @@ class EvidenceVerifier:
                 from sentence_transformers import CrossEncoder
                 logger.info(f"Loading CrossEncoder NLI model {self.model_name}...")
                 self.model = CrossEncoder(self.model_name, max_length=512)
+                labels = self.model.model.config.id2label
+                label_indices = {
+                    str(label).strip().lower(): int(index)
+                    for index, label in labels.items()
+                }
+                contradiction_idx = next(
+                    (index for label, index in label_indices.items() if "contradiction" in label),
+                    None,
+                )
+                entailment_idx = next(
+                    (index for label, index in label_indices.items() if "entailment" in label),
+                    None,
+                )
+                neutral_idx = next(
+                    (index for label, index in label_indices.items() if "neutral" in label),
+                    None,
+                )
+                if None in (contradiction_idx, neutral_idx, entailment_idx):
+                    raise ValueError(f"NLI model has unsupported label mapping: {labels}")
+                self.nli_label_indices = (
+                    contradiction_idx,
+                    neutral_idx,
+                    entailment_idx,
+                )
             except Exception as e:
                 logger.info(f"CrossEncoder offline or unavailable ({e}). Using deterministic lexical-semantic NLI evaluator.")
                 self.model = None
+                self.nli_label_indices = None
         else:
             self.model = None
 
@@ -51,9 +78,13 @@ class EvidenceVerifier:
                 logits = self.model.predict([(premise, hypothesis)])[0]
                 exp_logits = np.exp(logits - np.max(logits))
                 probs = exp_logits / np.sum(exp_logits)
-                # nli-deberta-v3-small labels: 0: contradiction, 1: neutral, 2: entailment
-                if len(probs) == 3:
-                    return float(probs[0]), float(probs[1]), float(probs[2])
+                if len(probs) == 3 and self.nli_label_indices is not None:
+                    contradiction_idx, neutral_idx, entailment_idx = self.nli_label_indices
+                    return (
+                        float(probs[contradiction_idx]),
+                        float(probs[neutral_idx]),
+                        float(probs[entailment_idx]),
+                    )
             except Exception as e:
                 logger.warning(f"CrossEncoder inference failed: {e}. Using fallback.")
 
@@ -62,9 +93,9 @@ class EvidenceVerifier:
         hypo_lower = hypothesis.lower()
 
         # Check explicit negation / contradiction signals
-        negations = ["do not", "never", "avoid", "harmful", "toxic", "prohibited", "suppress"]
-        has_prem_neg = any(neg in prem_lower for neg in negations)
-        has_hypo_neg = any(neg in hypo_lower for neg in negations)
+        negation_pattern = r"\b(?:not|never|avoid|without|prohibited|cannot|no)\b"
+        has_prem_neg = re.search(negation_pattern, prem_lower) is not None
+        has_hypo_neg = re.search(negation_pattern, hypo_lower) is not None
 
         prem_words = set(w.strip(".,;:?!()") for w in prem_lower.split() if len(w) > 3)
         hypo_words = set(w.strip(".,;:?!()") for w in hypo_lower.split() if len(w) > 3)
@@ -125,18 +156,49 @@ class EvidenceVerifier:
             worst_contradiction = 0.0
             best_chunk_id = None
             best_chunk_text = None
+            claim_words = {
+                word.strip(".,;:?!()[]'\"").lower()
+                for word in claim.split()
+                if len(word.strip(".,;:?!()[]'\"")) > 3
+            }
 
             for chk in retrieved_chunks:
-                premise = chk.get("text", "")
-                p_contra, p_neutral, p_entail = self._predict_nli_pair(premise, claim)
+                chunk_text = chk.get("text", "")
+                sentences = [
+                    sentence.strip()
+                    for sentence in re.split(r"(?<=[.!?;])\s+", chunk_text)
+                    if sentence.strip()
+                ] or [chunk_text]
 
-                if p_entail > best_entailment:
-                    best_entailment = p_entail
-                    best_chunk_id = chk.get("chunk_id")
-                    best_chunk_text = premise[:200] + "..."
+                sentence_matches = []
+                for sentence in sentences:
+                    sentence_words = {
+                        word.strip(".,;:?!()[]'\"").lower()
+                        for word in sentence.split()
+                        if len(word.strip(".,;:?!()[]'\"")) > 3
+                    }
+                    overlap = len(claim_words.intersection(sentence_words))
+                    if (
+                        overlap >= 2
+                        and claim_words
+                        and overlap / len(claim_words) >= 0.15
+                    ):
+                        sentence_matches.append((overlap, sentence))
+                relevant_sentences = [
+                    sentence
+                    for _, sentence in sorted(sentence_matches, reverse=True)[:3]
+                ]
 
-                if p_contra > worst_contradiction:
-                    worst_contradiction = p_contra
+                for premise in relevant_sentences:
+                    p_contra, _, p_entail = self._predict_nli_pair(premise, claim)
+
+                    if p_entail > best_entailment:
+                        best_entailment = p_entail
+                        best_chunk_id = chk.get("chunk_id")
+                        best_chunk_text = premise[:200] + "..."
+
+                    if p_contra > worst_contradiction:
+                        worst_contradiction = p_contra
 
             # Determine label
             if worst_contradiction >= self.contradiction_threshold and worst_contradiction > best_entailment:

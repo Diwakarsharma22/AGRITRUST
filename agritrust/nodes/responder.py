@@ -12,6 +12,17 @@ def responder_node(state: AgriTrustState) -> Dict[str, Any]:
     verifications = state.get("claim_verifications", [])
     clarifying_q = state.get("clarifying_question")
     retrieved_chunks = state.get("retrieved_chunks", [])
+    entities = state.get("extracted_entities", {})
+    crop = str(entities.get("crop", "")).strip()
+    region = str(entities.get("region", "")).strip()
+    scope_text = ""
+    if crop or region:
+        scope_parts = []
+        if crop:
+            scope_parts.append(f"Crop: {crop.title()}")
+        if region:
+            scope_parts.append(f"Region: {region}")
+        scope_text = " | ".join(scope_parts)
 
     supported_claims = []
     dropped_claims = []
@@ -47,11 +58,13 @@ def responder_node(state: AgriTrustState) -> Dict[str, Any]:
         else:
             claims_formatted = "\n".join([f"- {claim}" for claim in supported_claims])
             citations_str = ", ".join([f"`[{cid}]`" for cid in sorted(list(active_citations))]) if active_citations else "Authoritative Extension Corpus"
+            scope_line = f"\n**Advisory Scope**: {scope_text}\n" if scope_text else ""
 
             final_answer = (
                 f"### AgriTrust Recommendation (Verified)\n\n"
                 f"{claims_formatted}\n\n"
                 f"---\n"
+                f"{scope_line}"
                 f"**Evidence Citations**: {citations_str}\n"
                 f"**Overall Confidence**: {confidence * 100:.1f}%\n"
             )

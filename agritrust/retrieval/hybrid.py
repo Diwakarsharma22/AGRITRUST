@@ -90,7 +90,15 @@ class HybridRetriever:
     def rewrite_query_for_agent(self, base_query: str, agent_name: str, context: Optional[Dict[str, Any]] = None) -> str:
         """Domain-specific query rewriting per specialized agent."""
         ctx_crop = (context or {}).get("crop", "")
+        ctx_region = (context or {}).get("region", "")
+        ctx_season = (context or {}).get("season", "")
+        ctx_stage = (context or {}).get("growth_stage", "")
         crop_prefix = f"{ctx_crop} " if ctx_crop and ctx_crop.lower() not in base_query.lower() else ""
+        context_suffix = " ".join(
+            value for value in [ctx_region, ctx_season, ctx_stage] if value
+        )
+        if context_suffix:
+            base_query = f"{base_query} {context_suffix}"
 
         if "disease" in agent_name.lower():
             return f"{crop_prefix}{base_query} plant disease fungal bacterial pathogen symptoms fungicide treatment spray dosage"
@@ -102,7 +110,7 @@ class HybridRetriever:
             return f"{crop_prefix}{base_query} sowing seed rate variety irrigation spacing harvest yield agronomy"
         return f"{crop_prefix}{base_query}"
 
-    def retrieve_bm25(self, query: str, top_k: int = 10) -> List[Dict[str, Any]]:
+    def retrieve_bm25(self, query: str, top_k: int = 10, crop: Optional[str] = None) -> List[Dict[str, Any]]:
         """Retrieve top chunks via BM25."""
         if not self.bm25 or not self.chunk_ids:
             return []
@@ -110,15 +118,18 @@ class HybridRetriever:
         tokens = [w.strip(".,;:?!()[]'\"").lower() for w in query.split() if w.strip()]
         scores = self.bm25.get_scores(tokens)
 
-        # Top indices
-        top_indices = np.argsort(scores)[::-1][:top_k]
+        target_crop = crop.strip().lower() if crop else ""
+        top_indices = np.argsort(scores)[::-1]
         results = []
         for idx in top_indices:
             score = float(scores[idx])
-            if score <= 0.0 and len(results) >= 3:
-                break
             cid = self.chunk_ids[idx]
             meta = self.metadata.get(cid, {})
+            chunk_crop = str(meta.get("crop", "general")).strip().lower()
+            if target_crop and chunk_crop != target_crop:
+                continue
+            if score <= 0.0 and len(results) >= 3:
+                break
             results.append({
                 "chunk_id": cid,
                 "doc_id": meta.get("doc_id", "unknown"),
@@ -128,30 +139,41 @@ class HybridRetriever:
                 "text": meta.get("text", ""),
                 "bm25_score": score,
             })
+            if len(results) >= top_k:
+                break
         return results
 
-    def retrieve_dense(self, query: str, top_k: int = 10) -> List[Dict[str, Any]]:
+    def retrieve_dense(self, query: str, top_k: int = 10, crop: Optional[str] = None) -> List[Dict[str, Any]]:
         """Retrieve top chunks via Chroma vector search."""
         if not self.chroma_collection:
             return []
 
         try:
+            target_crop = crop.strip().lower() if crop else ""
+            where = {"crop": target_crop} if target_crop else None
+            n_results = min(top_k * 2 if target_crop else top_k, self.chroma_collection.count())
+            if n_results <= 0:
+                return []
+
             if self.embedding_model is not None:
                 query_vec = self.embedding_model.encode([query], normalize_embeddings=True)[0].tolist()
                 chroma_res = self.chroma_collection.query(
                     query_embeddings=[query_vec],
-                    n_results=min(top_k, self.chroma_collection.count())
+                    n_results=n_results,
+                    where=where
                 )
             elif self.vectorizer is not None:
                 query_vec = self.vectorizer.transform([query]).toarray().tolist()[0]
                 chroma_res = self.chroma_collection.query(
                     query_embeddings=[query_vec],
-                    n_results=min(top_k, self.chroma_collection.count())
+                    n_results=n_results,
+                    where=where
                 )
             else:
                 chroma_res = self.chroma_collection.query(
                     query_texts=[query],
-                    n_results=min(top_k, self.chroma_collection.count())
+                    n_results=n_results,
+                    where=where
                 )
 
             results = []
@@ -180,15 +202,27 @@ class HybridRetriever:
             logger.warning(f"Chroma dense retrieval failed: {e}")
             return []
 
-    def retrieve_hybrid(self, query: str, top_k: Optional[int] = None) -> List[Dict[str, Any]]:
+    def retrieve_hybrid(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        crop: Optional[str] = None,
+        region: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """Execute hybrid search using Reciprocal Rank Fusion (RRF)."""
         k = top_k or self.top_k
-        bm25_res = self.retrieve_bm25(query, top_k=k * 2)
-        dense_res = self.retrieve_dense(query, top_k=k * 2)
+        if region:
+            query = f"{query} region {region}"
+        bm25_res = self.retrieve_bm25(query, top_k=k * 2, crop=crop)
+        dense_res = self.retrieve_dense(query, top_k=k * 2, crop=crop)
 
         if not bm25_res and not dense_res:
             # Fallback if indices not yet built: use metadata directly
-            fallback_items = list(self.metadata.values())[:k]
+            target_crop = crop.strip().lower() if crop else ""
+            fallback_items = [
+                item for item in self.metadata.values()
+                if not target_crop or str(item.get("crop", "general")).strip().lower() == target_crop
+            ][:k]
             return [
                 {
                     "chunk_id": item.get("chunk_id", f"c_{idx}"),

@@ -5,6 +5,7 @@ import json
 import time
 import hashlib
 import logging
+import re
 from pathlib import Path
 from typing import Optional, Type, TypeVar, Any, Dict
 from pydantic import BaseModel, ValidationError
@@ -111,6 +112,87 @@ class MockLLMHandler:
 
         # Handle Agent Output Schema
         if schema and "recommendation" in schema.model_fields:
+            evidence_match = re.search(
+                r"Retrieved Evidence:\s*(.*?)(?:\n\nProduce a consolidated|\n\nSynthesize an expert|\n\nList key claims|$)",
+                prompt,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            evidence_text = evidence_match.group(1) if evidence_match else ""
+            evidence_chunks = re.findall(
+                r"\[([^\]]+)\]\s*\(Crop:\s*([^|]+)\s*\|\s*Title:\s*([^\)]*)\)\s*\n(.*?)(?=\n\n\[|$)",
+                evidence_text,
+                flags=re.DOTALL,
+            )
+            query_match = re.search(
+                r"User Query:\s*(.*?)(?:\nContext:|\n\n|$)",
+                prompt,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            query_terms = set(re.findall(r"[a-z0-9]+", query_match.group(1).lower())) if query_match else set()
+            query_terms.difference_update({
+                "what", "which", "when", "where", "why", "how", "does", "do", "is",
+                "are", "the", "for", "in", "on", "of", "and", "to", "a", "an", "my",
+                "me", "i", "it", "should", "can", "could", "would", "please",
+            })
+            if query_terms.intersection({"fertilizer", "fertilizers", "urea", "npk"}):
+                query_terms.update({
+                    "nutrient", "nitrogen", "phosphorus", "potassium", "basal",
+                    "dose", "top-dressing",
+                })
+
+            if evidence_chunks:
+                is_fertilizer_agent = "soil and fertilizer recommendation" in prompt_lower
+                topic_terms = (
+                    ("fertilizer", "nutrient", "nitrogen", "phosphorus", "potassium", "npk",
+                     "zinc", "sulfur", "sulphur", "basal", "top-dress", "dose", "kg")
+                    if is_fertilizer_agent
+                    else ("sow", "seed", "variety", "spacing", "irrigat", "harvest",
+                          "planting", "growth", "yield", "transplant")
+                )
+                candidates = []
+                for _, _, _, chunk_text in evidence_chunks:
+                    sentences = re.split(r"(?<=[.!?])\s+", chunk_text.strip())
+                    matching = []
+                    for sentence in sentences:
+                        sentence = sentence.strip()
+                        if not any(term in sentence.lower() for term in topic_terms):
+                            continue
+                        query_overlap = sum(
+                            term in sentence.lower()
+                            for term in query_terms
+                        )
+                        minimum_query_overlap = 2 if len(query_terms) > 2 else 1
+                        if not query_terms or query_overlap >= minimum_query_overlap:
+                            matching.append((query_overlap, sentence))
+                    if matching:
+                        candidates.extend(matching[:3])
+
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                claims = list(dict.fromkeys(sentence for _, sentence in candidates))[:4]
+                if claims:
+                    result = {
+                        "recommendation": " ".join(claims),
+                        "key_claims": claims,
+                        "cited_chunk_ids": [
+                            chunk_id
+                            for chunk_id, _, _, chunk_text in evidence_chunks
+                            if any(
+                                sentence in chunk_text
+                                for sentence in claims
+                            )
+                        ],
+                        "self_confidence": 0.85,
+                    }
+                    return json.dumps(result)
+
+                result = {
+                    "recommendation": "The retrieved evidence does not contain a matching recommendation for this request.",
+                    "key_claims": [],
+                    "cited_chunk_ids": [],
+                    "self_confidence": 0.2,
+                }
+                return json.dumps(result)
+
             agent_type = "Advisory"
             if "disease" in prompt_lower:
                 agent_type = "Plant Disease"
@@ -212,7 +294,7 @@ class LLMClient:
     def complete(self, prompt: str, system_prompt: Optional[str] = None, temperature: Optional[float] = None) -> str:
         """Execute a text completion with caching and rate limiting."""
         temp = temperature if temperature is not None else self.temperature
-        model_name = self.gemini_model if self.provider == "gemini" else (self.ollama_model if self.provider == "ollama" else "mock")
+        model_name = self.gemini_model if self.provider == "gemini" else (self.ollama_model if self.provider == "ollama" else "mock-v2")
 
         # Check Cache
         cached = self.cache.get(prompt, model_name, temp, extra=system_prompt or "")
@@ -279,6 +361,13 @@ class LLMClient:
         temperature: Optional[float] = None
     ) -> T:
         """Generate structured output adhering to a Pydantic schema with validation and retry."""
+        if self.provider == "mock" and any(
+            field in schema.model_fields
+            for field in ("intent", "recommendation", "candidate_recommendation")
+        ):
+            mock_raw = MockLLMHandler.generate_response(prompt, schema=schema)
+            return schema.model_validate(json.loads(self._extract_json(mock_raw)))
+
         schema_json = json.dumps(schema.model_json_schema(), indent=2)
         structured_prompt = (
             f"{prompt}\n\n"

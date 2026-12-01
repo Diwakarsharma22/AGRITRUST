@@ -1,0 +1,77 @@
+          AGRITRUST® ADVISORY REPORT
+
+          Evidence- & Confidence-Aware Agricultural Decision Support
+
+          Generated on: 2026-11-26 11:43:49 | Framework: AgriTrust v0.1.0
+
+Farmer / User Query:
+
+What is the recommended seed rate for timely-sown irrigated wheat in Punjab?
+
+Context Parameters: Crop: Wheat | Region: Ludhiana, Punjab
+
+Pipeline  Overall         Evidence        Agent                               Claim Coverage
+Decision  Confidence      Support (ESS)   Agreement
+                                          (AGR)                               100.0%
+ANSWER    95.2%           96.0%
+                                          100.0%                              Verified / Total
+          Calibrated ECE  NLI Entailment
+                                          Consensus
+
+Synthesized Agronomic Recommendation:
+
+AgriTrust Recommendation (Verified)
+
+• For timely sown conditions, a seed rate of 100 kg per hectare is recommended.
+• Optimal sowing time for irrigated timely sown wheat in the Indo-Gangetic Plains is the first fortnight of November (November
+1 to November 15).
+• In late-sown conditions (after November 25), the seed rate should be increased to 125 kg per hectare to compensate for
+reduced tillering caused by shorter winter duration.
+• General recommended fertilizer dose for irrigated high-yielding wheat varieties is 120-150 kg Nitrogen, 60 kg Phosphorus
+(P2O5), and 40 kg Potassium (K2O) per hectare.
+
+---
+
+Advisory Scope: Crop: Wheat | Region: Ludhiana, Punjab
+Evidence Citations: [doc_wheat_agronomy_01_c01], [doc_wheat_fertilizer_05_c01]
+Overall Confidence: 95.2%
+
+Claim-Level Trust & Verification Breakdown:
+
+[SUPPORTED] For timely sown conditions, a seed rate of 100 kg per hectare is recommended.
+
+[SUPPORTED] Optimal sowing time for irrigated timely sown wheat in the Indo-Gangetic Plains is the first fortnight of November
+(November 1 to November 15).
+
+[SUPPORTED] In late-sown conditions (after November 25), the seed rate should be increased to 125 kg per hectare to compensate
+for reduced tillering caused by shorter winter duration.
+
+[SUPPORTED] General recommended fertilizer dose for irrigated high-yielding wheat varieties is 120-150 kg Nitrogen, 60 kg
+Phosphorus (P2O5), and 40 kg Potassium (K2O) per hectare.
+Retrieved Evidence Citations (Hybrid RAG):
+
+Chunk ID            Document Title / Source                                    Topic                          RRF
+                                                                                                              Score
+doc_wheat_agron     Wheat Sowing, Seed Rate and Agronomic Management
+omy_01_c01                                                                                                    0.980
+                    https://icar.org.in/wheat-package-practices                                               0.969
+                                                                                                              0.961
+doc_wheat_soil_f    Wheat - Phosphorus and Potassium Basal Nutrition
+ertilizer_035_c01                                                                                             0.930
+                    https://icar.org.in/wheat-extension-manual                                                0.927
+
+doc_wheat_disea     Karnal Bunt and Loose Smut of Wheat
+se_karnal_bunt_0
+4_c01               https://plantvillage.psu.edu/topics/wheat/infos
+
+doc_wheat_crop_     Wheat - Harvesting Maturity and Post-Harvest Sanitation
+advice_045_c01
+                    https://icar.org.in/wheat-extension-manual
+
+doc_wheat_fertiliz  Nutrient Management and Fertilizer Regimes for High-Yield
+er_05_c01           Wheat
+
+                    https://icar.org.in/wheat-soil-fertilizer
+
+AgriTrust Framework · Grounded Agricultural Advisory Engine · Verified with ICAR & State Agronomy Guidelines
+

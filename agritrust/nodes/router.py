@@ -31,8 +31,19 @@ def router_node(state: AgriTrustState) -> Dict[str, Any]:
         agents.add("CropAdvisoryAgent")
         agents.add("SoilFertilizerAgent")
 
-    # If no agent selected, default to CropAdvisoryAgent
-    selected_agents = sorted(list(agents)) if agents else ["CropAdvisoryAgent"]
+    # Keep the query's specialist first so retrieval uses that specialist's terms.
+    primary_by_intent = {
+        "crop_advice": "CropAdvisoryAgent",
+        "disease": "PlantDiseaseAgent",
+        "weather_context": "WeatherContextAgent",
+        "soil_fertilizer": "SoilFertilizerAgent",
+    }
+    primary_agent = primary_by_intent.get(intent, "CropAdvisoryAgent")
+    selected_agents = (
+        [primary_agent] + sorted(agents - {primary_agent})
+        if agents
+        else ["CropAdvisoryAgent"]
+    )
 
     return {
         "selected_agents": selected_agents
